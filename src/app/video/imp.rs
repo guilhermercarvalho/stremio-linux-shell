@@ -1,4 +1,5 @@
 use gdk_wayland::{WaylandDisplay, wayland_client::Proxy};
+use gdk_x11::X11Display;
 use gtk::{
     gdk::GLContext,
     gio::Settings,
@@ -63,10 +64,11 @@ impl Default for Video {
             init.set_property("video-sync", "audio")?;
             // Enable zero-copy hardware decoding by default. mpv otherwise
             // defaults to software decoding, and the web UI only ever asks for
-            // the copy-back path (`hwdec=auto-copy`, remapped in mod.rs). Our GL
-            // render context is created with the Wayland display, so mpv can use
-            // the EGL/dmabuf interop (VAAPI on Mesa) and keep frames on the GPU.
-            // `auto-safe` falls back to software when no safe interop exists.
+            // the copy-back path (`hwdec=auto-copy`, remapped in mod.rs). The GL
+            // render context is created with the native Wayland or X11 display,
+            // so mpv can use the EGL/dmabuf interop (VAAPI on Mesa) and keep
+            // frames on the GPU. `auto-safe` falls back to software when no
+            // safe interop exists.
             init.set_property("hwdec", "auto-safe")?;
             init.set_property("terminal", "yes")?;
             init.set_property("msg-level", msg_level)?;
@@ -229,12 +231,17 @@ impl WidgetImpl for Video {
             ];
 
             let display = object.display();
-            if let Ok(display) = display.downcast::<WaylandDisplay>()
+            if let Ok(display) = display.clone().downcast::<WaylandDisplay>()
                 && let Some(display) = display.wl_display()
             {
                 render_params.push(RenderParam::WaylandDisplay(
                     display.id().as_ptr() as *const c_void
                 ));
+            } else if let Ok(display) = display.downcast::<X11Display>() {
+                let xdisplay = unsafe { display.xdisplay() };
+                if !xdisplay.is_null() {
+                    render_params.push(RenderParam::X11Display(xdisplay as *const c_void));
+                }
             }
 
             let mpv_handle = unsafe { mpv.ctx.as_mut() };
