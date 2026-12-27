@@ -1,10 +1,14 @@
+use std::{cell::RefCell, rc::Rc};
+
 use adw::subclass::prelude::*;
+use gettextrs::gettext;
 use gtk::{
     GestureClick,
     gdk::RGBA,
     glib::{self, clone},
     prelude::*,
 };
+use tracing::error;
 use webkit::{AutoplayPolicy, WebView as WebKitWebView, WebsitePolicies, prelude::*};
 
 use super::ext::SettingsExt;
@@ -12,6 +16,9 @@ use crate::utils;
 
 pub struct WebView {
     pub webview: WebKitWebView,
+    status_page: adw::StatusPage,
+    retry_button: gtk::Button,
+    pub last_uri: Rc<RefCell<String>>,
 }
 
 impl Default for WebView {
@@ -20,10 +27,30 @@ impl Default for WebView {
             .autoplay(AutoplayPolicy::Allow)
             .build();
 
+        let retry_button = gtk::Button::builder()
+            .label(gettext("Try Again"))
+            .halign(gtk::Align::Center)
+            .build();
+        retry_button.add_css_class("pill");
+
+        let status_page = adw::StatusPage::builder()
+            .icon_name("network-error-symbolic")
+            .title(gettext("Unable to connect"))
+            .description(gettext("Check your internet connection and try again."))
+            .build();
+        status_page.set_child(Some(&retry_button));
+        status_page.set_hexpand(true);
+        status_page.set_vexpand(true);
+        status_page.set_visible(false);
+        status_page.add_css_class("background");
+
         Self {
             webview: WebKitWebView::builder()
                 .website_policies(&website_policies)
                 .build(),
+            status_page,
+            retry_button,
+            last_uri: Rc::new(RefCell::new(String::new())),
         }
     }
 }
@@ -92,7 +119,37 @@ impl ObjectImpl for WebView {
         ));
         self.webview.add_controller(gesture);
 
+        let status_page = self.status_page.clone();
+        let webview = self.webview.clone();
+        let last_uri = self.last_uri.clone();
+        self.retry_button.connect_clicked(move |_| {
+            let uri = last_uri.borrow().clone();
+            if uri.is_empty() {
+                return;
+            }
+
+            status_page.set_visible(false);
+            webview.set_visible(true);
+            webview.load_uri(&uri);
+        });
+
+        let status_page = self.status_page.clone();
+        let webview = self.webview.clone();
+        let last_uri = self.last_uri.clone();
+        self.webview
+            .connect_load_failed(move |_, _, failing_uri, error| {
+                error!("Failed to load {failing_uri}: {error}");
+                if !failing_uri.is_empty() {
+                    *last_uri.borrow_mut() = failing_uri.to_string();
+                }
+
+                status_page.set_visible(true);
+                webview.set_visible(false);
+                true
+            });
+
         object.append(&self.webview);
+        object.append(&self.status_page);
     }
 }
 

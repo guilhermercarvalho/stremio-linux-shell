@@ -37,6 +37,7 @@ impl WebView {
     pub fn load_uri(&self, uri: &str) {
         let widget = self.imp();
 
+        *widget.last_uri.borrow_mut() = uri.to_string();
         widget.webview.load_uri(uri);
     }
 
